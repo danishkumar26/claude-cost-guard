@@ -4,6 +4,8 @@ All notable changes to Claude cost guard are written here. The format follows [K
 
 ## [Unreleased]
 
+- `budget check --file <path>` reads another budgets file instead of the installed one — a `budgets.json` in a dotfiles repository before it is installed, for example. A relative path is resolved from the current folder; a missing file is refused (`--file <path>: no such file.`); `--file` works with `budget check` only; `--json` names that file as `file`. Nothing is written and nothing is indexed.
+
 ## [1.5.2] - 2026-11-19
 
 - Each command takes only the words it documents: `budget extend` its one amount, every other command no word after its name or its `budget` subcommand. Any other word stops it with exit code 1 before anything is read or written, naming the word and the command, and suggesting the flag when the word is one of the command's flags without its dashes. `budget clear daily`, `budget clear -1`, `budget clear -` and `budget clear -- -daily` no longer clear both limits, `budget clear --daily weekly` no longer clears the daily limit alone, `budget set --daily 15usd hard` no longer saves a soft budget, `report 30` no longer reports 7 days, and `budget extend 5usd 3usd` no longer drops the second amount. A flag after `--` is a word now, so it stops the command too, and so does a word after `help` or `--help` (`help budget`). `budget extend 1M tokens` is refused as well, with a hint to write the amount as one word.

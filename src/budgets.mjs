@@ -144,11 +144,12 @@ function readList(raw, name, need, problems, take) {
 /**
  * budgets.json as {global, projects, models?, invalid, problems}. A missing file means no budgets; one that is not
  * a JSON object is flagged `invalid`; settings that cannot be read are left out and named in `problems`.
+ * `file` is read exactly as the installed file is: BOM stripped, invalid JSON flagged, unreadable settings named.
  */
-export function loadBudgets(cfg) {
+export function loadBudgetsFrom(file) {
   const out = { version: 1, global: null, projects: [], invalid: false, problems: [] };
   let text;
-  try { text = stripBom(fs.readFileSync(budgetsFile(cfg), "utf8")); } catch { return out; }
+  try { text = stripBom(fs.readFileSync(file, "utf8")); } catch { return out; }
   let raw;
   try { raw = JSON.parse(text); } catch { out.invalid = true; return out; }
   if (!isObject(raw)) { out.invalid = true; return out; }
@@ -172,6 +173,11 @@ export function loadBudgets(cfg) {
     if (!TOP_KEYS.includes(k) && !NOTE_KEY.test(k)) problems.push({ at: k, text: `the file has ${shown(k)}, a setting cost guard does not read, so it does nothing.` });
   }
   return out;
+}
+
+/** The installed budgets file: `loadBudgetsFrom(budgetsFile(cfg))`, so both read the same way. */
+export function loadBudgets(cfg) {
+  return loadBudgetsFrom(budgetsFile(cfg));
 }
 
 /**

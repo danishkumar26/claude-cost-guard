@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  applicable, clearBudget, entriesOf, evaluate, extendBudget, fmtAmount, limitKeys, loadBudgets, modelMatches, parseAmount, saveBudgets, setBudget,
+  applicable, clearBudget, entriesOf, evaluate, extendBudget, fmtAmount, limitKeys, loadBudgets, loadBudgetsFrom, modelMatches, parseAmount, saveBudgets, setBudget,
 } from "./budgets.mjs";
 import { syncMarks } from "./hook.mjs";
 import { RETAIN_DAYS, refresh } from "./index.mjs";
@@ -27,11 +27,11 @@ const COMMAND_FLAGS = {
   version: [],
 };
 const BUDGET_FLAGS = {
-  set: ["daily", "weekly", "project", "all", "model", "mode", "hard", "soft"],
-  show: ["project", "all", "model"],
-  check: ["json"],
-  clear: ["project", "all", "model", "daily", "weekly"],
-  extend: ["project", "all", "model"],
+  set: ["daily", "weekly", "project", "all", "model", "mode", "hard", "soft", "file"],
+  show: ["project", "all", "model", "file"],
+  check: ["json", "file"],
+  clear: ["project", "all", "model", "daily", "weekly", "file"],
+  extend: ["project", "all", "model", "file"],
 };
 const BY = ["day", "week", "project", "model", "session"];
 const SESSION_ROWS = 20;
@@ -46,7 +46,7 @@ Set up
 Budgets (dollars at API list prices, or fresh tokens: input + output + cache writes)
   claude-cost-guard budget set --daily <amount> [--weekly <amount>] [--project <dir> | --all] [--model <family>] [--mode soft|hard]
   claude-cost-guard budget show
-  claude-cost-guard budget check [--json]
+  claude-cost-guard budget check [--file <path>] [--json]
   claude-cost-guard budget clear [--project <dir> | --all] [--model <family>] [--daily] [--weekly]
   claude-cost-guard budget extend <amount> [--project <dir> | --all] [--model <family>]     raises today's limits; gone at midnight
   amounts: 15usd or '$15' (quote it: shells expand $15), 3M or 500k tokens
@@ -270,8 +270,20 @@ function cmdBudget(args, ctx) {
   const sub = args._[0] || "show";
   const cfg = configDir(ctx.env);
   const today = dayKeyOf(ctx.now);
-  const b = loadBudgets(cfg);
-  if (b.invalid && sub !== "show" && sub !== "check") throw new UserError(`${budgetsFile(cfg)} is not valid JSON. Fix it, or delete it to start again.`);
+  const installed = budgetsFile(cfg);
+  let file = installed;
+  let b;
+  if (args.file !== undefined) {
+    if (sub !== "check") throw new UserError("--file works with budget check only.");
+    const given = args.file;
+    if (given === true || given === "") throw new UserError("--file needs a value, for example --file budgets.json.");
+    file = isAbsoluteAnywhere(given) ? given : path.resolve(ctx.cwd, given);
+    if (!fs.existsSync(file)) throw new UserError(`--file ${file}: no such file.`);
+    b = loadBudgetsFrom(file);
+  } else {
+    b = loadBudgets(cfg);
+  }
+  if (b.invalid && sub !== "show" && sub !== "check") throw new UserError(`${installed} is not valid JSON. Fix it, or delete it to start again.`);
   // Settings in the file that could not be read as written: named by every budget command, so none goes unnoticed, and
   // a command that saves the file says that they are not kept in it.
   const fileNotes = b.problems.map((p) => `Note: in budgets.json, ${p.text}`);
@@ -281,7 +293,6 @@ function cmdBudget(args, ctx) {
     ctx.io.out(`Note: the file was saved just now without ${fileNotes.length === 1 ? "that setting" : "those settings"}.`);
   };
   if (sub === "check") {
-    const file = budgetsFile(cfg);
     const entries = entriesOf(b);
     const problems = b.problems.map(({ at, text }) => ({ at, text }));
     if (args.json) {

@@ -178,7 +178,7 @@ test("flag validation respects command scopes, equals, -- and flags before a bud
       [["budget", "--hard", "clear"], "hard", "budget clear", null],
       [["budget", "clear", "--mode", "hard"], "mode", "budget clear", "model"],
       [["budget", "show", "--daily", "5usd"], "daily", "budget show", null],
-      [["budget", "check", "--file", "x"], "file", "budget check", null],
+      [["budget", "check", "--mode", "hard"], "mode", "budget check", null],
       [["status", "--jsno"], "jsno", "status", null],
       [["today", "--json"], "json", "today", null],
       [["report", "--daxs=30"], "daxs", "report", "days"],
@@ -626,6 +626,99 @@ test("budget check treats a missing file as no budgets", async () => {
       problems: [],
       budgets: 0,
     });
+  } finally { box.cleanup(); }
+});
+
+test("budget check --file reads another file instead of the installed one", async () => {
+  const box = sandbox();
+  try {
+    fs.mkdirSync(path.join(box.home, "dotfiles", "claude"), { recursive: true });
+    fs.writeFileSync(path.join(box.home, "dotfiles", "claude", "budgets.json"), JSON.stringify({
+      version: 1,
+      global: { mode: "block" },
+    }));
+    const target = path.join(box.home, "dotfiles", "claude", "budgets.json");
+    const r = await cli(box, ["budget", "check", "--file", "dotfiles/claude/budgets.json"]);
+    assert.equal(r.code, 1, r.err);
+    assert.deepEqual(r.out.split("\n"), [
+      "budgets.json: 1 setting cannot be read as written.",
+      '  global.mode is "block", which is neither "hard" nor "soft", so the budget is soft.',
+    ]);
+    const j = await cli(box, ["budget", "check", "--file", "dotfiles/claude/budgets.json", "--json"]);
+    assert.equal(j.code, 1);
+    assert.deepEqual(JSON.parse(j.out), {
+      ok: false,
+      file: target,
+      invalid: false,
+      problems: [
+        { at: "global.mode", text: 'global.mode is "block", which is neither "hard" nor "soft", so the budget is soft.' },
+      ],
+      budgets: 0,
+    });
+  } finally { box.cleanup(); }
+});
+
+test("budget check --file reads only the named file, not the installed one", async () => {
+  const box = sandbox();
+  try {
+    fs.mkdirSync(box.guard, { recursive: true });
+    fs.writeFileSync(path.join(box.guard, "budgets.json"), "{not json");
+    fs.writeFileSync(path.join(box.home, "clean.json"), JSON.stringify({
+      version: 1,
+      global: { daily: { unit: "usd", amount: 15 }, mode: "soft" },
+    }));
+    const target = path.join(box.home, "clean.json");
+    const r = await cli(box, ["budget", "check", "--file", "clean.json"]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out, "budgets.json: every setting is read as written (1 budget).");
+    const j = await cli(box, ["budget", "check", "--file", "clean.json", "--json"]);
+    assert.equal(j.code, 0, j.err);
+    assert.deepEqual(JSON.parse(j.out), {
+      ok: true,
+      file: target,
+      invalid: false,
+      problems: [],
+      budgets: 1,
+    });
+  } finally { box.cleanup(); }
+});
+
+test("budget check --file refuses a path that does not exist, with or without --json", async () => {
+  const box = sandbox();
+  try {
+    const target = path.join(box.home, "nope", "budgets.json");
+    for (const args of [
+      ["budget", "check", "--file", "nope/budgets.json"],
+      ["budget", "check", "--file", "nope/budgets.json", "--json"],
+    ]) {
+      const r = await cli(box, args);
+      assert.equal(r.code, 1, args.join(" "));
+      assert.equal(r.out, "");
+      assert.equal(r.err, `--file ${target}: no such file.`);
+    }
+  } finally { box.cleanup(); }
+});
+
+test("budget check --file needs a value", async () => {
+  const box = sandbox();
+  try {
+    const r = await cli(box, ["budget", "check", "--file"]);
+    assert.equal(r.code, 1);
+    assert.equal(r.out, "");
+    assert.equal(r.err, "--file needs a value, for example --file budgets.json.");
+  } finally { box.cleanup(); }
+});
+
+test("budget check --file works with budget check only", async () => {
+  const box = sandbox();
+  try {
+    fs.writeFileSync(path.join(box.home, "any.json"), "{}");
+    for (const sub of ["show", "set", "clear", "extend"]) {
+      const r = await cli(box, ["budget", sub, "--file", "any.json"]);
+      assert.equal(r.code, 1, sub);
+      assert.equal(r.out, "");
+      assert.equal(r.err, "--file works with budget check only.");
+    }
   } finally { box.cleanup(); }
 });
 
