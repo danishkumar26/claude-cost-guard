@@ -27,11 +27,11 @@ const COMMAND_FLAGS = {
   version: [],
 };
 const BUDGET_FLAGS = {
-  set: ["daily", "weekly", "project", "all", "model", "mode", "hard", "soft", "file"],
-  show: ["project", "all", "model", "file"],
+  set: ["daily", "weekly", "project", "all", "model", "mode", "hard", "soft"],
+  show: ["project", "all", "model"],
   check: ["json", "file"],
-  clear: ["project", "all", "model", "daily", "weekly", "file"],
-  extend: ["project", "all", "model", "file"],
+  clear: ["project", "all", "model", "daily", "weekly"],
+  extend: ["project", "all", "model"],
 };
 const BY = ["day", "week", "project", "model", "session"];
 const SESSION_ROWS = 20;
@@ -46,7 +46,7 @@ Set up
 Budgets (dollars at API list prices, or fresh tokens: input + output + cache writes)
   claude-cost-guard budget set --daily <amount> [--weekly <amount>] [--project <dir> | --all] [--model <family>] [--mode soft|hard]
   claude-cost-guard budget show
-  claude-cost-guard budget check [--json]
+  claude-cost-guard budget check [--file <path>] [--json]
   claude-cost-guard budget clear [--project <dir> | --all] [--model <family>] [--daily] [--weekly]
   claude-cost-guard budget extend <amount> [--project <dir> | --all] [--model <family>]     raises today's limits; gone at midnight
   amounts: 15usd or '$15' (quote it: shells expand $15), 3M or 500k tokens
@@ -80,11 +80,16 @@ const projectDir = (v, cwd) => {
   const p = stringArg("--project", v, ".");
   return isAbsoluteAnywhere(p) ? p : path.resolve(cwd, p);
 };
-/** --file <path>: a relative path is resolved from the current folder, like --project; a missing file is a mistake. */
+/**
+ * --file <path>: a relative path is resolved from the current folder, like --project. A named file that is not there is
+ * a mistake, and so is a folder: read as "no budgets" either would pass the check without a word.
+ */
 function checkFile(v, cwd) {
   const p = stringArg("--file", v, "dotfiles/claude/budgets.json");
   const file = isAbsoluteAnywhere(p) ? p : path.resolve(cwd, p);
-  if (!fs.existsSync(file)) throw new UserError(`${file}: no such file.`);
+  let stat;
+  try { stat = fs.statSync(file); } catch { throw new UserError(`--file ${file}: no such file.`); }
+  if (!stat.isFile()) throw new UserError(`--file ${file}: a folder, not a file.`);
   return file;
 }
 const scopeKeyOf = (dir) => (dir ? normPath(dir) : "all");
@@ -255,6 +260,8 @@ function validateFlags(name, flags, positionals, spelled = [], values = []) {
   if (!Object.hasOwn(table, key)) return; // The dispatcher names unknown commands.
   const allowed = [...table[key], "help"];
   const command = name === "budget" ? `budget ${sub}` : name;
+  // --file is budget check's alone; with another budget command it is refused by name, never ignored.
+  if (name === "budget" && sub !== "check" && flags.includes("file")) throw new UserError("--file works with budget check only.");
   for (const [i, flag] of flags.entries()) {
     if (allowed.includes(flag)) continue;
     const close = nearest(flag.replace(/^-+/, ""), allowed, false); // "-daily" and "---daily" both suggest "--daily"
@@ -275,11 +282,12 @@ function validateFlags(name, flags, positionals, spelled = [], values = []) {
 
 function cmdBudget(args, ctx) {
   const sub = args._[0] || "show";
-  if (args.file !== undefined && sub !== "check") throw new UserError("--file works with budget check only.");
   const cfg = configDir(ctx.env);
   const today = dayKeyOf(ctx.now);
-  const b = loadBudgets(cfg);
-  if (b.invalid && sub !== "show" && sub !== "check") throw new UserError(`${budgetsFile(cfg)} is not valid JSON. Fix it, or delete it to start again.`);
+  // budget check --file reads the named file; the installed one is then not opened at all.
+  const file = sub === "check" && args.file !== undefined ? checkFile(args.file, ctx.cwd) : budgetsFile(cfg);
+  const b = loadBudgetsFrom(file);
+  if (b.invalid && sub !== "show" && sub !== "check") throw new UserError(`${file} is not valid JSON. Fix it, or delete it to start again.`);
   // Settings in the file that could not be read as written: named by every budget command, so none goes unnoticed, and
   // a command that saves the file says that they are not kept in it.
   const fileNotes = b.problems.map((p) => `Note: in budgets.json, ${p.text}`);
@@ -289,8 +297,6 @@ function cmdBudget(args, ctx) {
     ctx.io.out(`Note: the file was saved just now without ${fileNotes.length === 1 ? "that setting" : "those settings"}.`);
   };
   if (sub === "check") {
-    const file = args.file === undefined ? budgetsFile(cfg) : checkFile(args.file, ctx.cwd);
-    const b = loadBudgetsFrom(file);
     const entries = entriesOf(b);
     const problems = b.problems.map(({ at, text }) => ({ at, text }));
     if (args.json) {

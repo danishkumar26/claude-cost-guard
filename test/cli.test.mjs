@@ -704,11 +704,23 @@ test("budget check --file refuses a path that does not exist", async () => {
     const text = await budget(box, "check", "--file", missing);
     assert.equal(text.code, 1);
     assert.equal(text.out, "");
-    assert.equal(text.err, `${missing}: no such file.`);
+    assert.equal(text.err, `--file ${missing}: no such file.`);
     const json = await budget(box, "check", "--file", missing, "--json");
     assert.equal(json.code, 1);
     assert.equal(json.out, "");
-    assert.equal(json.err, `${missing}: no such file.`);
+    assert.equal(json.err, `--file ${missing}: no such file.`);
+  } finally { box.cleanup(); }
+});
+
+test("budget check --file refuses a folder, which read as no budgets would pass the check", async () => {
+  const box = sandbox();
+  try {
+    const dir = path.join(box.root, "dotfiles", "claude");
+    fs.mkdirSync(dir, { recursive: true });
+    for (const flags of [[], ["--json"]]) {
+      const r = await budget(box, "check", "--file", dir, ...flags);
+      assert.deepEqual({ code: r.code, out: r.out, err: r.err }, { code: 1, out: "", err: `--file ${dir}: a folder, not a file.` });
+    }
   } finally { box.cleanup(); }
 });
 
